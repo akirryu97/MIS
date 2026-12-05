@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIS Sales System</title>
+<link rel="stylesheet" href="style.css">
+<header class="masthead"><div class="wrap"><strong>MIS</strong><span>Sales management system</span></div></header>
+<main class="wrap">
+  <div class="intro"><div><p class="eyebrow">SALES OPERATIONS</p><h1>Sales performance</h1><p id="source"></p></div>
+  <div class="actions"><button id="import">Import CSV</button><button id="export" class="primary">Download report</button><input id="file" type="file" accept=".csv,text/csv" hidden></div></div>
+  <p id="notice" role="status"></p>
+  <nav aria-label="System views"><button data-view="overview" aria-pressed="true">Overview</button><button data-view="orders" aria-pressed="false">Order explorer</button><button data-view="data" aria-pressed="false">Data management</button></nav>
+  <section id="filters" class="filters" aria-label="Filters"></section>
+  <section id="overview">
+    <div id="metrics" class="metrics" aria-live="polite"></div>
+    <div class="charts">
+      <section class="panel"><div class="panel-head"><h2 id="trend-title">Annual trend</h2><label>Measure<select id="measure"><option value="sales">Sales</option><option value="profit">Profit</option><option value="units">Units ordered</option><option value="margin">Profit margin</option></select></label></div><div id="trend" class="bars"></div></section>
+      <section class="panel"><div class="panel-head"><h2>Performance by</h2><label class="sr-only" for="group">Breakdown</label><select id="group"><option value="category">Category</option><option value="subcategory">Sub-category</option><option value="division">Division</option><option value="district">District</option><option value="segment">Customer segment</option><option value="ship">Shipping mode</option></select></div><div id="breakdown" class="bars"></div></section>
+    </div>
+  </section>
+  <section id="orders" class="panel" hidden>
+    <div class="panel-head"><h2>Order lines</h2><label>Find an order or product<input id="search" type="search" placeholder="Order ID or product name"></label></div>
+    <div class="scroll"><table><thead><tr><th>Order ID</th><th>Year</th><th>Product</th><th>Division</th><th>Units</th><th>Sales</th><th>Profit</th></tr></thead><tbody id="order-rows"></tbody></table></div>
+    <div class="pager"><span id="page-label" aria-live="polite"></span><button id="prev">Previous</button><button id="next">Next</button></div>
+    <button id="export-orders">Download matching order lines</button>
+  </section>
+  <section id="data" class="panel" hidden><h2>Data management</h2><p>In Excel, save the Raw Data sheet as CSV UTF-8, then import it here. A successful import replaces the active dataset in this browser. Keep your original CSV as a backup.</p><p>Required columns are Order ID, Year, Quarter, Product Category, Product Sub-Category, Product Name, Division, District, Customer Segment, Ship Mode, Order Quantity, Sales, and Profit.</p><button id="restore">Restore original sales data</button></section>
+  <footer>Amounts use the source currency, which is unspecified. Margin is recorded profit divided by sales.</footer>
+</main>
+<script src="source-data.js"></script>
+<script src="sales.js"></script>
+</html>
