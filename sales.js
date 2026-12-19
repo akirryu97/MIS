@@ -1,5 +1,3 @@
-warning: in the working copy of 'sales-system/index.html', LF will be replaced by CRLF the next time Git touches it
-warning: in the working copy of 'sales-system/sales.js', LF will be replaced by CRLF the next time Git touches it
 "use strict";
 
 const columns = [
