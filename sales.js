@@ -76,6 +76,42 @@ function csvText(rows) {
     return '"' + safe.replaceAll('"', '""') + '"';
   }).join(",")).join("\r\n");
 }
+
+function salesByDivisionDistrictYear(orders, heading, metric, metricLabel, format) {
+  const years = [...new Set(orders.map(order => order.year))].sort();
+  const divisions = new Map();
+  const grandTotal = new Map();
+  function accumulate(buckets, order) {
+    for (const key of [order.year, "Total"]) {
+      if (!buckets.has(key)) buckets.set(key, empty());
+      add(buckets.get(key), order);
+    }
+  }
+  for (const order of orders) {
+    if (!divisions.has(order.division)) divisions.set(order.division, {totals: new Map(), districts: new Map()});
+    const division = divisions.get(order.division);
+    if (!division.districts.has(order.district)) division.districts.set(order.district, new Map());
+    accumulate(division.districts.get(order.district), order);
+    accumulate(division.totals, order);
+    accumulate(grandTotal, order);
+  }
+  const tableRow = (label, buckets, subtotal = false) => ({
+    label,
+    subtotal,
+    values: [...years, "Total"].map(period => format(score(buckets.get(period) ?? empty(), metric), metric))
+  });
+  const rows = [];
+  const alphabetical = ([a], [b]) => a.localeCompare(b);
+  for (const [name, division] of [...divisions].sort(alphabetical)) {
+    rows.push(tableRow(name + " subtotal", division.totals, true));
+    for (const [district, totals] of [...division.districts].sort(alphabetical)) {
+      rows.push(tableRow(district, totals));
+    }
+  }
+  rows.push(tableRow("Grand total", grandTotal, true));
+  return {heading: heading.trim(), caption: metricLabel + " by division, district and year", years, rows};
+}
+
 function salesAnswer(question, selected, dataset, format) {
   const query = question.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const dimensions = [
@@ -115,6 +151,10 @@ function salesAnswer(question, selected, dataset, format) {
   if (!scoped.length) return "No matching order lines under the current dashboard filters.";
   const scope = constraints.flatMap(([, values]) => values).join(", ");
   const heading = format(scoped.length) + " matching order lines" + (scope ? " · " + scope : "") + "\n";
+  if (/\bdivisions?\b/.test(query) && /\bdistricts?\b/.test(query) && /\b(years?|annual|annually|yearly)\b/.test(query)) {
+    const [metric, , metricLabel] = requested[0] ?? measures[3];
+    return salesByDivisionDistrictYear(scoped, heading, metric, metricLabel, format);
+  }
   const ranking = /\b(top|most|highest|leading|best|lowest|least|bottom|worst|breakdown)\b/.test(query);
   if (dimension && (ranking || /\bby\b/.test(query))) {
     const [field, , label] = dimension;
@@ -163,6 +203,15 @@ function mountSalesChat(answer, salesPeriod) {
       .mis-chat-log{max-height:min(310px,40vh);overflow:auto;padding:12px;display:grid;gap:8px}
       .mis-chat-message{background:#edf3f8;border-radius:8px;padding:8px 10px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#172039}
       .mis-chat-message[data-user]{background:#ddf0eb;margin-left:14%;font-weight:600}
+      .mis-chat-table{overflow:auto;max-width:100%;margin-top:6px;border:1px solid #d9e2ec;border-radius:6px}
+      .mis-chat-table table{width:max-content;font-size:.85rem;background:white}
+      .mis-chat-table caption{text-align:left;padding:8px;font-weight:600}
+      .mis-chat-table th,.mis-chat-table td{padding:6px 8px;white-space:nowrap}
+      .mis-chat-table th:first-child{position:sticky;left:0;background:white;text-align:left}
+      .mis-chat-table td{text-align:right;font-variant-numeric:tabular-nums}
+      .mis-chat-table tr[data-subtotal]>*{background:#e7f3ef;font-weight:700}
+      .mis-chat-table tbody tr:not([data-subtotal]) th{padding-left:16px;font-weight:400}
+      .mis-chat-log{grid-template-columns:minmax(0,1fr)}
       .mis-chat-form{border-top:1px solid #d9e2ec}
       .mis-chat-form input{flex:1;min-width:0}
       .mis-chat-questions{padding:8px 12px;border-bottom:1px solid #d9e2ec}
@@ -221,13 +270,44 @@ function mountSalesChat(answer, salesPeriod) {
   let returnFocus = launcher;
   let historyRequest;
   const publishStatus = widget.querySelector(".mis-chat-status");
-  function message(text, fromUser = false) {
-    const item = document.createElement("p");
+  function message(content, fromUser = false) {
+    const item = document.createElement(typeof content === "string" ? "p" : "div");
     item.className = "mis-chat-message";
     if (fromUser) item.dataset.user = "";
-    item.textContent = text;
+    if (typeof content === "string") item.textContent = content;
+    else appendSalesTable(item, content);
     log.append(item);
-    log.scrollTop = log.scrollHeight;
+    if (typeof content === "string") log.scrollTop = log.scrollHeight;
+    else log.scrollTop += item.getBoundingClientRect().top - log.getBoundingClientRect().top;
+  }
+  function appendSalesTable(item, report) {
+    item.textContent = report.heading;
+    const scroll = document.createElement("div");
+    scroll.className = "mis-chat-table";
+    scroll.tabIndex = 0;
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", report.caption + ", scroll for all years");
+    const table = document.createElement("table");
+    table.createCaption().textContent = report.caption;
+    const header = table.createTHead().insertRow();
+    for (const label of ["Division or district", ...report.years, "Total"]) {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = label;
+      header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const {label, subtotal, values} of report.rows) {
+      const row = body.insertRow();
+      if (subtotal) row.dataset.subtotal = "";
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.textContent = label;
+      row.append(name);
+      for (const value of values) row.insertCell().textContent = value;
+    }
+    scroll.append(table);
+    item.append(scroll);
   }
   function setOpen(open, view = "chat", opener = launcher) {
     panel.hidden = !open;
