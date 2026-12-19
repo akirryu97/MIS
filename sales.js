@@ -135,7 +135,8 @@ function salesAnswer(question, selected, dataset, format) {
 }
 
 function mountSalesChat(answer) {
-  const historyUrl = "https://mis-public-chat-history.linedcart512.chatgpt.site/questions";
+  const historyOrigin = "https://mis-public-chat-history.linedcart512.chatgpt.site";
+  const submissionUrl = "https://mis-chat-question-submissions.linedcart512.chatgpt.site/questions";
   const widget = document.createElement("aside");
   widget.className = "mis-chat";
   widget.setAttribute("aria-label", "Sales assistant");
@@ -155,9 +156,8 @@ function mountSalesChat(answer) {
       .mis-chat-questions summary{cursor:pointer;font-weight:600}
       .mis-chat-prompts{display:grid;gap:6px;max-height:min(180px,25vh);overflow:auto;padding:8px 2px 2px}
       .mis-chat-prompts button{text-align:left;font-size:.875rem}
-      .mis-chat-share{display:flex;align-items:center;gap:8px;padding:0 12px 8px}
-      .mis-chat-share input{width:auto;flex:none}
-      .mis-chat-status{margin:0;padding:0 12px 8px;font-size:.875rem}
+      .mis-chat-notice,.mis-chat-status{margin:0;padding:0 12px 8px;font-size:.875rem}
+      .mis-history-link{display:inline-flex;align-items:center;background:white;border:1px solid #b7c4d3;border-radius:8px;padding:.55rem .8rem;color:inherit;text-decoration:none;font-weight:600}
       body{padding-bottom:52px}
     </style>
     <section class="mis-chat-panel" id="mis-chat-panel" hidden aria-labelledby="mis-chat-title">
@@ -168,7 +168,7 @@ function mountSalesChat(answer) {
       </details>
       <div class="mis-chat-log" role="log" aria-label="Conversation"></div>
       <form class="mis-chat-form"><input aria-label="Ask about sales" placeholder="Ask about sales…" maxlength="250" required><button class="primary" type="submit">Send</button></form>
-      <label class="mis-chat-share"><input type="checkbox" data-share> Post this question where anyone can read it</label>
+      <p class="mis-chat-notice">Questions are saved for the dashboard owner. Avoid including personal information.</p>
       <p class="mis-chat-status" role="status" hidden></p>
     </section>
     <button type="button" class="mis-chat-launch" aria-controls="mis-chat-panel" aria-expanded="false">Chat with sales assistant</button>`;
@@ -178,21 +178,13 @@ function mountSalesChat(answer) {
   const log = widget.querySelector("[role=log]");
   const questions = widget.querySelector(".mis-chat-questions");
   const prompts = widget.querySelector(".mis-chat-prompts");
-  const questionsButton = document.createElement("button");
-  const historyPanel = document.createElement("section");
-  historyPanel.id = "mis-public-chat-history";
-  historyPanel.className = "panel";
-  historyPanel.hidden = true;
-  historyPanel.setAttribute("aria-labelledby", "mis-history-title");
-  historyPanel.innerHTML = '<h2 id="mis-history-title">Public chat history</h2><p>Latest questions visitors chose to share.</p><p role="status"></p><ol></ol>';
-  const historyStatus = historyPanel.querySelector('[role="status"]');
-  const historyList = historyPanel.querySelector("ol");
-  questionsButton.type = "button";
-  questionsButton.textContent = "Chat questions";
-  questionsButton.setAttribute("aria-controls", historyPanel.id);
-  questionsButton.setAttribute("aria-expanded", "false");
-  const share = widget.querySelector("[data-share]");
-  const publishStatus = widget.querySelector(".mis-chat-status");
+  const historyLink = document.createElement("a");
+  historyLink.href = historyOrigin + "/history";
+  historyLink.className = "mis-history-link";
+  historyLink.target = "_blank";
+  historyLink.rel = "noopener";
+  historyLink.textContent = "Chat questions";
+  const recordStatus = widget.querySelector(".mis-chat-status");
   function message(text, fromUser = false) {
     const item = document.createElement("p");
     item.className = "mis-chat-message";
@@ -210,28 +202,6 @@ function mountSalesChat(answer) {
     } else launcher.focus();
   }
   launcher.onclick = () => setOpen(panel.hidden);
-  questionsButton.onclick = () => {
-    historyPanel.hidden = !historyPanel.hidden;
-    questionsButton.setAttribute("aria-expanded", String(!historyPanel.hidden));
-    if (!historyPanel.hidden) refreshHistory();
-  };
-  async function refreshHistory() {
-    historyStatus.textContent = "Loading public questions…";
-    historyList.replaceChildren();
-    try {
-      const response = await fetch(historyUrl);
-      if (!response.ok) throw new Error();
-      const { questions: entries } = await response.json();
-      historyStatus.textContent = entries.length ? "" : "No public questions yet.";
-      for (const entry of entries) {
-        const item = document.createElement("li");
-        item.textContent = entry.question;
-        historyList.append(item);
-      }
-    } catch {
-      historyStatus.textContent = "Public history is unavailable. Close the menu and reopen it to retry.";
-    }
-  }
   widget.querySelector("[data-close]").onclick = () => setOpen(false);
   widget.addEventListener("keydown", event => {
     if (event.key === "Escape" && !panel.hidden) setOpen(false);
@@ -240,31 +210,26 @@ function mountSalesChat(answer) {
     if (!question) return;
     message(question, true);
     message(answer(question));
+    recordQuestion(question);
   }
-  widget.querySelector("form").onsubmit = async event => {
+  widget.querySelector("form").onsubmit = event => {
     event.preventDefault();
-    const question = input.value.trim();
-    if (!question) return;
-    const publish = share.checked;
-    share.checked = false;
-    ask(question);
+    ask(input.value.trim());
     input.value = "";
-    if (!publish) return;
-    publishStatus.hidden = false;
-    publishStatus.textContent = "Posting to public chat history…";
+  };
+  async function recordQuestion(question) {
     try {
-      const response = await fetch(historyUrl, {
+      const response = await fetch(submissionUrl, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ id: crypto.randomUUID(), question })
       });
-      if (!response.ok) throw new Error();
-      publishStatus.textContent = "Question added to public chat history.";
-      if (!historyPanel.hidden) refreshHistory();
+      if (!response.ok || !(await response.json()).recorded) throw new Error();
     } catch {
-      publishStatus.textContent = "The chatbot answered, but the question could not be posted publicly.";
+      recordStatus.hidden = false;
+      recordStatus.textContent = "A question could not be saved to the owner’s history.";
     }
-  };
+  }
   for (const question of [
     "Sales summary",
     "Sales by year",
@@ -286,8 +251,7 @@ function mountSalesChat(answer) {
   message("I use the active dataset and dashboard filters. Try “Sales summary” or “Top 3 categories by profit.”");
   document.body.append(widget);
   const nav = document.querySelector('nav[aria-label="System views"]');
-  nav.append(questionsButton);
-  nav.after(historyPanel);
+  nav.append(historyLink);
 }
 
 if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer };
