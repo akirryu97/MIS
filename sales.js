@@ -287,7 +287,7 @@ function mountSalesChat(answer, salesPeriod) {
         <button type="button" role="tab" id="mis-history-tab" aria-controls="mis-history-view" aria-selected="false" tabindex="-1">Chat History</button>
       </div>
       <section id="mis-chat-view" class="mis-chat-view" role="tabpanel" aria-labelledby="mis-chat-tab">
-        <div class="mis-chat-toolbar"><button type="button" data-new-chat>New chat</button></div>
+        <div class="mis-chat-toolbar"><button type="button" data-new-chat>Clear chat</button></div>
         <p class="mis-chat-notice">Every question you send appears in public chat history. Avoid sharing personal information.</p>
         <details class="mis-chat-questions">
           <summary>Suggested questions</summary>
