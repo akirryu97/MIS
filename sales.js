@@ -150,10 +150,18 @@ function mountSalesChat(answer) {
       .mis-chat-message[data-user]{background:#ddf0eb;margin-left:14%;font-weight:600}
       .mis-chat-form{border-top:1px solid #d9e2ec}
       .mis-chat-form input{flex:1;min-width:0}
+      .mis-chat-questions{padding:8px 12px;border-bottom:1px solid #d9e2ec}
+      .mis-chat-questions summary{cursor:pointer;font-weight:600}
+      .mis-chat-prompts{display:grid;gap:6px;max-height:min(180px,25vh);overflow:auto;padding:8px 2px 2px}
+      .mis-chat-prompts button{text-align:left;font-size:.875rem}
       body{padding-bottom:52px}
     </style>
     <section class="mis-chat-panel" id="mis-chat-panel" hidden aria-labelledby="mis-chat-title">
       <div class="mis-chat-head"><strong id="mis-chat-title">Sales assistant</strong><button type="button" data-close aria-label="Close sales assistant">Close</button></div>
+      <details class="mis-chat-questions">
+        <summary>Suggested questions</summary>
+        <div class="mis-chat-prompts"></div>
+      </details>
       <div class="mis-chat-log" role="log" aria-label="Conversation"></div>
       <form class="mis-chat-form"><input aria-label="Ask about sales" placeholder="Ask about sales…" maxlength="250" required><button class="primary" type="submit">Send</button></form>
     </section>
@@ -162,6 +170,13 @@ function mountSalesChat(answer) {
   const launcher = widget.querySelector(".mis-chat-launch");
   const input = widget.querySelector("input");
   const log = widget.querySelector("[role=log]");
+  const questions = widget.querySelector(".mis-chat-questions");
+  const prompts = widget.querySelector(".mis-chat-prompts");
+  const questionsButton = document.createElement("button");
+  questionsButton.type = "button";
+  questionsButton.textContent = "Chat questions";
+  questionsButton.setAttribute("aria-controls", panel.id);
+  let opener = launcher;
   function message(text, fromUser = false) {
     const item = document.createElement("p");
     item.className = "mis-chat-message";
@@ -176,23 +191,53 @@ function mountSalesChat(answer) {
     if (open) {
       input.focus();
       log.scrollTop = log.scrollHeight;
-    } else launcher.focus();
+    } else opener.focus();
   }
-  launcher.onclick = () => setOpen(panel.hidden);
+  launcher.onclick = () => {
+    opener = launcher;
+    setOpen(panel.hidden);
+  };
+  questionsButton.onclick = () => {
+    opener = questionsButton;
+    setOpen(true);
+    questions.open = true;
+    prompts.firstElementChild.focus();
+  };
   widget.querySelector("[data-close]").onclick = () => setOpen(false);
   widget.addEventListener("keydown", event => {
     if (event.key === "Escape" && !panel.hidden) setOpen(false);
   });
-  widget.querySelector("form").onsubmit = event => {
-    event.preventDefault();
-    const question = input.value.trim();
+  function ask(question) {
     if (!question) return;
     message(question, true);
-    input.value = "";
     message(answer(question));
+  }
+  widget.querySelector("form").onsubmit = event => {
+    event.preventDefault();
+    ask(input.value.trim());
+    input.value = "";
   };
+  for (const question of [
+    "Sales summary",
+    "Sales by year",
+    "Top 3 categories by profit",
+    "Units ordered by division",
+    "Profit margin by shipping mode",
+    "How many orders?"
+  ]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = question;
+    button.onclick = () => {
+      questions.open = false;
+      ask(question);
+      input.focus();
+    };
+    prompts.append(button);
+  }
   message("I use the active dataset and dashboard filters. Try “Sales summary” or “Top 3 categories by profit.”");
   document.body.append(widget);
+  document.querySelector('nav[aria-label="System views"]').append(questionsButton);
 }
 
 if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer };
