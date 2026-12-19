@@ -1,3 +1,5 @@
+warning: in the working copy of 'sales-system/index.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'sales-system/sales.js', LF will be replaced by CRLF the next time Git touches it
 "use strict";
 
 const columns = [
@@ -134,18 +136,32 @@ function salesAnswer(question, selected, dataset, format) {
   return heading + lines.join("\n");
 }
 
-function mountSalesChat(answer) {
+function mountSalesChat(answer, salesPeriod) {
   const historyUrl = "https://mis-chat-question-submissions.linedcart512.chatgpt.site/public-questions";
   const widget = document.createElement("aside");
   widget.className = "mis-chat";
-  widget.setAttribute("aria-label", "Sales assistant");
+  widget.setAttribute("aria-label", "Data assistant");
   widget.innerHTML = `
     <style>
-      .mis-chat{position:fixed;right:16px;bottom:16px;z-index:20;max-width:calc(100vw - 32px);padding-bottom:env(safe-area-inset-bottom)}
-      .mis-chat-launch{display:block;margin-left:auto;background:#126353;color:white;border-color:#126353;box-shadow:0 4px 18px #13233b35}
-      .mis-chat-panel{width:min(370px,calc(100vw - 32px));margin-bottom:10px;background:white;border:1px solid #b7c4d3;border-radius:14px;box-shadow:0 10px 32px #13233b35;overflow:hidden}
+      .mis-chat{position:fixed;right:16px;bottom:16px;z-index:20;max-width:calc(100vw - 32px);padding-bottom:env(safe-area-inset-bottom,0px)}
+      .mis-chat-launch{display:flex;align-items:center;gap:8px;margin-left:auto;background:#126353;color:white;border-color:#126353;border-radius:999px;padding:11px 17px;box-shadow:0 4px 18px #13233b35}
+      .mis-chat-launch::before{content:"";width:13px;height:10px;border:2px solid currentColor;border-radius:5px 5px 5px 1px}
+      .mis-chat-panel{display:flex;flex-direction:column;width:min(390px,calc(100vw - 32px));max-height:calc(100dvh - 92px - env(safe-area-inset-bottom,0px));margin-bottom:10px;background:white;border:1px solid #b7c4d3;border-radius:16px;box-shadow:0 10px 32px #13233b35;overflow:hidden}
       .mis-chat-head,.mis-chat-form{display:flex;align-items:center;gap:8px;padding:10px 12px}
-      .mis-chat-head{justify-content:space-between;background:#13233b;color:white}
+      .mis-chat-head{justify-content:space-between;flex:none;padding:15px 16px;background:#13233b;color:white}
+      .mis-chat-head strong{display:block;font-size:1.08rem}
+      .mis-chat-period{display:block;margin-top:3px;color:#c7d8e5;font-size:.84rem}
+      .mis-chat-head button{min-width:42px;min-height:42px;padding:0;background:transparent;color:white;border-color:#63788d;font-size:1.45rem}
+      .mis-chat-tabs{display:flex;flex:none;gap:7px;padding:10px 12px;border-bottom:1px solid #d9e2ec}
+      .mis-chat-tabs [aria-selected=true]{background:#126353;color:white;border-color:#126353}
+      .mis-chat-view{min-height:0;overflow:auto}
+      .mis-chat-history{background:#f0f4f8;padding:12px}
+      .mis-chat-history-top{display:flex;justify-content:flex-end;margin-bottom:10px}
+      .mis-chat-history a{color:#125b4d;font-size:.85rem;font-weight:600}
+      .mis-chat-history p{margin:0;color:#405269;font-size:.875rem}
+      .mis-chat-history ol{display:grid;gap:8px;list-style:none;margin:0;padding:0}
+      .mis-chat-history li{display:grid;gap:4px;padding:10px 12px;background:white;border:1px solid #d9e2ec;border-radius:10px;overflow-wrap:anywhere;white-space:pre-wrap}
+      .mis-chat-history time{font-size:.76rem;color:#526479}
       .mis-chat-log{max-height:min(310px,40vh);overflow:auto;padding:12px;display:grid;gap:8px}
       .mis-chat-message{background:#edf3f8;border-radius:8px;padding:8px 10px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#172039}
       .mis-chat-message[data-user]{background:#ddf0eb;margin-left:14%;font-weight:600}
@@ -160,17 +176,31 @@ function mountSalesChat(answer) {
       body{padding-bottom:52px}
     </style>
     <section class="mis-chat-panel" id="mis-chat-panel" hidden aria-labelledby="mis-chat-title">
-      <div class="mis-chat-head"><strong id="mis-chat-title">Sales assistant</strong><button type="button" data-close aria-label="Close sales assistant">Close</button></div>
-      <p class="mis-chat-notice">Every question you send appears in public chat history. Avoid sharing personal information.</p>
-      <details class="mis-chat-questions">
-        <summary>Suggested questions</summary>
-        <div class="mis-chat-prompts"></div>
-      </details>
-      <div class="mis-chat-log" role="log" aria-label="Conversation"></div>
-      <form class="mis-chat-form"><input aria-label="Ask about sales" placeholder="Ask about sales…" maxlength="250" required><button class="primary" type="submit">Send</button></form>
-      <p class="mis-chat-status" role="status" hidden></p>
+      <div class="mis-chat-head">
+        <div><strong id="mis-chat-title">Data assistant</strong><span class="mis-chat-period">Retail sales</span></div>
+        <button type="button" data-close aria-label="Close data assistant">×</button>
+      </div>
+      <div class="mis-chat-tabs" role="tablist" aria-label="Data assistant views">
+        <button type="button" role="tab" id="mis-chat-tab" aria-controls="mis-chat-view" aria-selected="true">Chat</button>
+        <button type="button" role="tab" id="mis-history-tab" aria-controls="mis-history-view" aria-selected="false" tabindex="-1">Chat History</button>
+      </div>
+      <section id="mis-chat-view" class="mis-chat-view" role="tabpanel" aria-labelledby="mis-chat-tab">
+        <p class="mis-chat-notice">Every question you send appears in public chat history. Avoid sharing personal information.</p>
+        <details class="mis-chat-questions">
+          <summary>Suggested questions</summary>
+          <div class="mis-chat-prompts"></div>
+        </details>
+        <div class="mis-chat-log" role="log" aria-label="Conversation"></div>
+        <form class="mis-chat-form"><input aria-label="Ask about sales" placeholder="Ask about sales…" maxlength="250" required><button class="primary" type="submit">Send</button></form>
+        <p class="mis-chat-status" role="status" hidden></p>
+      </section>
+      <section id="mis-history-view" class="mis-chat-view mis-chat-history" role="tabpanel" aria-labelledby="mis-history-tab" tabindex="0" hidden>
+        <div class="mis-chat-history-top"><a data-history-download>Download CSV</a></div>
+        <p role="status"></p>
+        <ol aria-label="Recent public questions"></ol>
+      </section>
     </section>
-    <button type="button" class="mis-chat-launch" aria-controls="mis-chat-panel" aria-expanded="false">Chat with sales assistant</button>`;
+    <button type="button" class="mis-chat-launch" aria-controls="mis-chat-panel" aria-expanded="false">Ask your data</button>`;
   const panel = widget.querySelector(".mis-chat-panel");
   const launcher = widget.querySelector(".mis-chat-launch");
   const input = widget.querySelector("input");
@@ -178,22 +208,20 @@ function mountSalesChat(answer) {
   const questions = widget.querySelector(".mis-chat-questions");
   const prompts = widget.querySelector(".mis-chat-prompts");
   const questionsButton = document.createElement("button");
-  const historyPanel = document.createElement("section");
-  historyPanel.id = "mis-public-chat-history";
-  historyPanel.className = "panel";
-  historyPanel.hidden = true;
-  historyPanel.setAttribute("aria-labelledby", "mis-history-title");
-  historyPanel.innerHTML = '<h2 id="mis-history-title">Public chat history</h2><p>Latest questions from visitors.</p><p role="status"></p><ol></ol>';
-  const download = document.createElement("a");
-  download.href = historyUrl + ".csv";
-  download.textContent = "Download all questions as CSV";
-  historyPanel.append(download);
+  const chatPanel = widget.querySelector("#mis-chat-view");
+  const historyPanel = widget.querySelector("#mis-history-view");
+  const chatTab = widget.querySelector("#mis-chat-tab");
+  const historyTab = widget.querySelector("#mis-history-tab");
+  const periodLabel = widget.querySelector(".mis-chat-period");
+  const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "medium"});
+  widget.querySelector("[data-history-download]").href = historyUrl + ".csv";
   const historyStatus = historyPanel.querySelector('[role="status"]');
   const historyList = historyPanel.querySelector("ol");
   questionsButton.type = "button";
   questionsButton.textContent = "Chat questions";
-  questionsButton.setAttribute("aria-controls", historyPanel.id);
-  questionsButton.setAttribute("aria-expanded", "false");
+  questionsButton.setAttribute("aria-controls", panel.id);
+  let returnFocus = launcher;
+  let historyRequest;
   const publishStatus = widget.querySelector(".mis-chat-status");
   function message(text, fromUser = false) {
     const item = document.createElement("p");
@@ -203,35 +231,72 @@ function mountSalesChat(answer) {
     log.append(item);
     log.scrollTop = log.scrollHeight;
   }
-  function setOpen(open) {
+  function setOpen(open, view = "chat", opener = launcher) {
     panel.hidden = !open;
     launcher.setAttribute("aria-expanded", String(open));
     if (open) {
-      input.focus();
+      returnFocus = opener;
+      const period = salesPeriod();
+      periodLabel.textContent = period ? "Retail sales · " + period : "Retail sales";
+      setView(view);
+      (view === "history" ? historyTab : input).focus();
       log.scrollTop = log.scrollHeight;
-    } else launcher.focus();
+    } else {
+      historyRequest?.abort();
+      returnFocus.focus();
+    }
   }
   launcher.onclick = () => setOpen(panel.hidden);
-  questionsButton.onclick = () => {
-    historyPanel.hidden = !historyPanel.hidden;
-    questionsButton.setAttribute("aria-expanded", String(!historyPanel.hidden));
-    if (!historyPanel.hidden) refreshHistory();
-  };
+  questionsButton.onclick = () => setOpen(true, "history", questionsButton);
+  function setView(view) {
+    const showHistory = view === "history";
+    chatPanel.hidden = showHistory;
+    historyPanel.hidden = !showHistory;
+    chatTab.setAttribute("aria-selected", String(!showHistory));
+    historyTab.setAttribute("aria-selected", String(showHistory));
+    chatTab.tabIndex = showHistory ? -1 : 0;
+    historyTab.tabIndex = showHistory ? 0 : -1;
+    if (showHistory) refreshHistory();
+    else historyRequest?.abort();
+  }
+  chatTab.onclick = () => setView("chat");
+  historyTab.onclick = () => setView("history");
+  widget.querySelector('[role="tablist"]').addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? chatTab : event.key === "End" ? historyTab :
+      event.target === chatTab ? historyTab : chatTab;
+    next.click();
+    next.focus();
+  });
   async function refreshHistory() {
+    historyRequest?.abort();
+    const request = new AbortController();
+    historyRequest = request;
     historyStatus.textContent = "Loading public questions…";
     historyList.replaceChildren();
     try {
-      const response = await fetch(historyUrl);
+      const response = await fetch(historyUrl, {signal: request.signal});
       if (!response.ok) throw new Error();
       const { questions: entries } = await response.json();
+      if (request.signal.aborted) return;
       historyStatus.textContent = entries.length ? "" : "No public questions yet.";
       for (const entry of entries) {
         const item = document.createElement("li");
-        item.textContent = entry.question;
+        const askedAt = new Date(entry.created_at.replace(" ", "T") + "Z");
+        if (Number.isFinite(askedAt.getTime())) {
+          const time = document.createElement("time");
+          time.dateTime = askedAt.toISOString();
+          time.textContent = dateFormat.format(askedAt);
+          item.append(time);
+        }
+        const question = document.createElement("span");
+        question.textContent = entry.question;
+        item.append(question);
         historyList.append(item);
       }
     } catch {
-      historyStatus.textContent = "Public history is unavailable. Close the menu and reopen it to retry.";
+      if (!request.signal.aborted) historyStatus.textContent = "Public history is unavailable. Select Chat History to retry.";
     }
   }
   widget.querySelector("[data-close]").onclick = () => setOpen(false);
@@ -260,7 +325,7 @@ function mountSalesChat(answer) {
       });
       if (!response.ok) throw new Error();
       publishStatus.textContent = "Question added to public chat history.";
-      if (!historyPanel.hidden) refreshHistory();
+      if (!panel.hidden && !historyPanel.hidden) refreshHistory();
     } catch {
       publishStatus.textContent = "The chatbot answered, but the question could not be posted publicly.";
     }
@@ -285,9 +350,7 @@ function mountSalesChat(answer) {
   }
   message("I use the active dataset and dashboard filters. Try “Sales summary” or “Top 3 categories by profit.”");
   document.body.append(widget);
-  const nav = document.querySelector('nav[aria-label="System views"]');
-  nav.append(questionsButton);
-  nav.after(historyPanel);
+  document.querySelector('nav[aria-label="System views"]').append(questionsButton);
 }
 
 if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer };
@@ -445,5 +508,11 @@ function start() {
     render();
   }
   resetView();
-  mountSalesChat(question => salesAnswer(question, filtered(), orders, display));
+  mountSalesChat(question => salesAnswer(question, filtered(), orders, display), () => {
+    const years = filters.get("year").options;
+    if (years.length < 2) return "";
+    const first = years[1].value;
+    const last = years[years.length - 1].value;
+    return first === last ? first : first + "–" + last;
+  });
 }
