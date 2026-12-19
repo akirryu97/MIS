@@ -7,6 +7,69 @@ const columns = [
   ["units", "Order Quantity"], ["sales", "Sales"], ["profit", "Profit"]
 ];
 const filterKeys = ["year", "category", "division", "segment", "ship"];
+const namedFields = ["year", "quarter", "category", "subcategory", "division", "district", "segment", "ship"];
+const salesMeasures = [
+  ["margin", /\b(?:profit )?margin\b/, "Profit margin"],
+  ["profit", /\bprofits?\b|\bloss(?:es)?\b/, "Profit"],
+  ["units", /\bunits?(?: ordered)?\b|\b(?:order )?quantit(?:y|ies)\b/, "Units ordered"],
+  ["sales", /\bsales\b|\brevenue\b/, "Sales"]
+];
+const normalizeQuestion = value => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function questionScopes(query, dataset) {
+  const contains = value => {
+    const phrase = normalizeQuestion(value);
+    return phrase && (" " + query + " ").includes(" " + phrase + " ");
+  };
+  return new Map(namedFields.map(field => [
+    field, field === "year"
+      ? [...new Set(query.match(/\b(?:19|20)\d{2}\b/g) ?? [])]
+      : [...new Set(dataset.map(row => row[field]))].filter(contains)
+  ]).filter(([, values]) => values.length));
+}
+
+function resolveSalesQuestion(question, previous, dataset) {
+  const query = normalizeQuestion(question);
+  const grouping = query.match(/\b(?:by|per|for each) (?:the )?(sub categor(?:y|ies)|categor(?:y|ies)|divisions?|districts?|(?:customer )?segments?|ship(?:ping)? modes?|products?|quarters?|years?)\b/)?.[1];
+  const geographyByYear = /\bdivisions?\b/.test(query) && /\bdistricts?\b/.test(query)
+    && /\b(years?|annual|annually|yearly)\b/.test(query);
+  const fresh = {
+    measures: salesMeasures.filter(([, pattern]) => pattern.test(query)).map(([key]) => key),
+    scopes: Object.fromEntries(questionScopes(query, dataset)),
+    grouping: geographyByYear ? "by division district and year" : grouping ? "by " + grouping : "",
+    rank: query.match(/\b(?:top|bottom|highest|lowest|most|least|best|worst)(?: \d+)?\b/)?.[0] ?? ""
+  };
+  const continuation = /^(?:what about|how about|and|now|instead|also|compare|same)\b/.test(query)
+    || /\b(?:it|that|those|these|same|instead|this result)\b/.test(query)
+    || (!fresh.measures.length && (Object.keys(fresh.scopes).length > 0 || !!fresh.grouping))
+    || salesMeasures.some(([, pattern]) => query.replace(pattern, "").trim() === "");
+  const totalOnly = !!previous && !fresh.grouping && /\b(?:grand |overall |combined )?totals?\b/.test(query)
+    && (!fresh.measures.length || continuation) && !fresh.rank;
+  if (!fresh.measures.length && !Object.keys(fresh.scopes).length && !fresh.grouping && !totalOnly) {
+    return {query: question, context: previous};
+  }
+  if (!previous || (!continuation && !totalOnly)) return {query: question, context: fresh};
+
+  const newGroup = fresh.grouping;
+  const context = {
+    measures: fresh.measures.length ? fresh.measures : previous.measures,
+    scopes: {...previous.scopes, ...fresh.scopes},
+    grouping: totalOnly ? "" : newGroup || previous.grouping,
+    rank: totalOnly || newGroup ? fresh.rank : fresh.rank || previous.rank
+  };
+  if (fresh.scopes.division && !fresh.scopes.district) delete context.scopes.district;
+  if (fresh.scopes.district && !fresh.scopes.division) delete context.scopes.division;
+  const comparingYears = /\b(?:compare|versus|vs)\b/.test(query) && fresh.scopes.year?.length;
+  if (comparingYears) {
+    context.scopes.year = [...new Set([...(previous.scopes.year ?? []), ...fresh.scopes.year])];
+    context.grouping = "by year";
+    context.rank = "";
+  }
+  const metricNames = context.measures.map(key => salesMeasures.find(([id]) => id === key)?.[2]).filter(Boolean);
+  const resolved = [context.rank, ...metricNames, context.grouping, ...Object.values(context.scopes).flat()]
+    .filter(Boolean).join(" ");
+  return {query: resolved, context};
+}
+
 const empty = () => ({ units: 0, sales: 0, profit: 0, lines: 0 });
 const score = (total, measure) => measure === "margin" ? (total.sales ? total.profit / total.sales : null) : total[measure];
 function add(total, order) {
@@ -113,7 +176,7 @@ function salesByDivisionDistrictYear(orders, heading, metric, metricLabel, forma
 }
 
 function salesAnswer(question, selected, dataset, format) {
-  const query = question.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const query = normalizeQuestion(question);
   const dimensions = [
     ["subcategory", /\bsub categor(?:y|ies)\b/, "sub-category"],
     ["category", /\bcategor(?:y|ies)\b/, "category"],
@@ -125,28 +188,16 @@ function salesAnswer(question, selected, dataset, format) {
     ["quarter", /\bquarters?\b/, "quarter"],
     ["year", /\byears?\b/, "year"]
   ];
-  const measures = [
-    ["margin", /\bmargin\b/, "Profit margin"],
-    ["profit", /\bprofits?\b|\bloss(?:es)?\b/, "Profit"],
-    ["units", /\bunits?\b|\bquantit(?:y|ies)\b/, "Units ordered"],
-    ["sales", /\bsales\b|\brevenue\b/, "Sales"]
-  ];
+  const measures = salesMeasures;
   const requested = measures.filter(([, pattern]) => pattern.test(query));
   const dimension = dimensions.find(([, pattern]) => pattern.test(query));
   const summary = /\b(summary|overview|performance)\b/.test(query);
   if (!dimension && !requested.length && !summary && !/\borders?\b/.test(query)) {
     return "Ask about sales, profit, margin, units, or orders. Try “Top 3 categories by profit” or “2023 Technology sales.”";
   }
-  const matchesValue = value => {
-    const phrase = value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    return phrase && (" " + query + " ").includes(" " + phrase + " ");
-  };
   // Match requested values against the full current dataset so an excluded
   // category or year can return an empty result under the dashboard filters.
-  const namedFields = ["year", "quarter", "category", "subcategory", "division", "district", "segment", "ship"];
-  const constraints = namedFields.map(field => [
-    field, [...new Set(dataset.map(row => row[field]))].filter(matchesValue)
-  ]).filter(([, values]) => values.length);
+  const constraints = [...questionScopes(query, dataset)];
   const scoped = selected.filter(row => constraints.every(([field, values]) => values.includes(row[field])));
   if (!scoped.length) return "No matching order lines under the current dashboard filters.";
   const scope = constraints.flatMap(([, values]) => values).join(", ");
@@ -160,10 +211,12 @@ function salesAnswer(question, selected, dataset, format) {
     const [field, , label] = dimension;
     const [metric, , metricLabel] = requested[0] ?? measures[3];
     const ascending = /\b(lowest|least|bottom|worst)\b/.test(query);
+    const calendarOrder = !ranking && (field === "year" || field === "quarter");
     const entries = grouped(scoped, field).map(([name, total]) => [name, score(total, metric)])
       .filter(([, value]) => value !== null)
-      .sort((a, b) => (ascending ? a[1] - b[1] : b[1] - a[1]) || a[0].localeCompare(b[0]));
-    const limit = Math.min(10, Math.max(1, Number(query.match(/\b(?:top|bottom) (\d+)\b/)?.[1] ?? 5)));
+      .sort((a, b) => calendarOrder ? a[0].localeCompare(b[0]) :
+        (ascending ? a[1] - b[1] : b[1] - a[1]) || a[0].localeCompare(b[0]));
+    const limit = calendarOrder ? entries.length : Math.min(10, Math.max(1, Number(query.match(/\b(?:top|bottom) (\d+)\b/)?.[1] ?? 5)));
     return heading + metricLabel + " by " + label + "\n" + (entries.slice(0, limit)
       .map(([name, value]) => name + " · " + format(value, metric)).join("\n") || "No values available.");
   }
@@ -192,6 +245,8 @@ function mountSalesChat(answer, salesPeriod) {
       .mis-chat-head button{min-width:42px;min-height:42px;padding:0;background:transparent;color:white;border-color:#63788d;font-size:1.45rem}
       .mis-chat-tabs{display:flex;flex:none;gap:7px;padding:10px 12px;border-bottom:1px solid #d9e2ec}
       .mis-chat-tabs [aria-selected=true]{background:#126353;color:white;border-color:#126353}
+      .mis-chat-toolbar{display:flex;justify-content:flex-end;padding:6px 12px 0}
+      .mis-chat-toolbar button{font-size:.83rem;padding:4px 8px}
       .mis-chat-view{min-height:0;overflow:auto}
       .mis-chat-history{background:#f0f4f8;padding:12px}
       .mis-chat-history-top{display:flex;justify-content:flex-end;margin-bottom:10px}
@@ -232,6 +287,7 @@ function mountSalesChat(answer, salesPeriod) {
         <button type="button" role="tab" id="mis-history-tab" aria-controls="mis-history-view" aria-selected="false" tabindex="-1">Chat History</button>
       </div>
       <section id="mis-chat-view" class="mis-chat-view" role="tabpanel" aria-labelledby="mis-chat-tab">
+        <div class="mis-chat-toolbar"><button type="button" data-new-chat>New chat</button></div>
         <p class="mis-chat-notice">Every question you send appears in public chat history. Avoid sharing personal information.</p>
         <details class="mis-chat-questions">
           <summary>Suggested questions</summary>
@@ -261,6 +317,20 @@ function mountSalesChat(answer, salesPeriod) {
   const historyTab = widget.querySelector("#mis-history-tab");
   const periodLabel = widget.querySelector(".mis-chat-period");
   const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "medium"});
+  const conversationKey = "mis-sales-conversation-v1";
+  const greeting = "Ask about your sales, then follow up with something like “What about 2023?” Questions are posted to public history.";
+  let transcript = [];
+  let context = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(conversationKey));
+    if (Array.isArray(saved?.transcript)) {
+      transcript = saved.transcript.slice(-12);
+      context = saved.context;
+    }
+  } catch {}
+  function saveConversation() {
+    try { localStorage.setItem(conversationKey, JSON.stringify({transcript, context})); } catch {}
+  }
   widget.querySelector("[data-history-download]").href = historyUrl + ".csv";
   const historyStatus = historyPanel.querySelector('[role="status"]');
   const historyList = historyPanel.querySelector("ol");
@@ -383,10 +453,25 @@ function mountSalesChat(answer, salesPeriod) {
   });
   function ask(question) {
     if (!question) return;
+    const result = answer(question, context);
+    context = result.context;
     message(question, true);
-    message(answer(question));
+    message(result.reply);
+    transcript = [...transcript, {question, reply: result.reply}].slice(-12);
+    saveConversation();
     recordQuestion(question);
   }
+  widget.querySelector("[data-new-chat]").onclick = () => {
+    transcript = [];
+    context = null;
+    log.replaceChildren();
+    publishStatus.hidden = true;
+    publishStatus.textContent = "";
+    input.value = "";
+    message(greeting);
+    saveConversation();
+    input.focus();
+  };
   widget.querySelector("form").onsubmit = event => {
     event.preventDefault();
     ask(input.value.trim());
@@ -426,12 +511,16 @@ function mountSalesChat(answer, salesPeriod) {
     };
     prompts.append(button);
   }
-  message("I use the active dataset and dashboard filters. Try “Sales summary” or “Top 3 categories by profit.”");
+  message(greeting);
+  for (const turn of transcript) {
+    message(turn.question, true);
+    message(turn.reply);
+  }
   document.body.append(widget);
   document.querySelector('nav[aria-label="System views"]').append(questionsButton);
 }
 
-if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer };
+if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer, resolveSalesQuestion };
 if (typeof document !== "undefined") start();
 
 function start() {
@@ -586,7 +675,10 @@ function start() {
     render();
   }
   resetView();
-  mountSalesChat(question => salesAnswer(question, filtered(), orders, display), () => {
+  mountSalesChat((question, previous) => {
+    const resolved = resolveSalesQuestion(question, previous, orders);
+    return {reply: salesAnswer(resolved.query, filtered(), orders, display), context: resolved.context};
+  }, () => {
     const years = filters.get("year").options;
     if (years.length < 2) return "";
     const first = years[1].value;
