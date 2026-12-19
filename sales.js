@@ -14,7 +14,23 @@ const salesMeasures = [
   ["units", /\bunits?(?: ordered)?\b|\b(?:order )?quantit(?:y|ies)\b/, "Units ordered"],
   ["sales", /\bsales\b|\brevenue\b/, "Sales"]
 ];
+const salesDimensions = [
+  ["subcategory", /\bsub categor(?:y|ies)\b/, "sub-category"],
+  ["category", /\bcategor(?:y|ies)\b/, "category"],
+  ["division", /\bdivisions?\b/, "division"],
+  ["district", /\bdistricts?\b/, "district"],
+  ["segment", /\bsegments?\b/, "customer segment"],
+  ["ship", /\bship(?:ping)? modes?\b/, "shipping mode"],
+  ["product", /\bproducts?\b/, "product"],
+  ["quarter", /\bquarters?\b/, "quarter"],
+  ["year", /\byears?\b/, "year"]
+];
+const rankingPattern = /\b(?:top|bottom|highest|lowest|most|least|best|worst)(?: \d+)?\b/;
 const normalizeQuestion = value => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function rankingGrouping(query) {
+  const dimension = salesDimensions.find(([, pattern]) => pattern.test(query));
+  return dimension ? "by " + dimension[2] : "";
+}
 function questionScopes(query, dataset) {
   const contains = value => {
     const phrase = normalizeQuestion(value);
@@ -30,21 +46,24 @@ function questionScopes(query, dataset) {
 function resolveSalesQuestion(question, previous, dataset) {
   const query = normalizeQuestion(question);
   const grouping = query.match(/\b(?:by|per|for each) (?:the )?(sub categor(?:y|ies)|categor(?:y|ies)|divisions?|districts?|(?:customer )?segments?|ship(?:ping)? modes?|products?|quarters?|years?)\b/)?.[1];
+  const rank = query.match(rankingPattern)?.[0] ?? "";
+  const simpleExtreme = /^(?:(?:and |now )?(?:(?:what|which)(?: one)? (?:is|was|has|had) (?:the )?|the )?)?(lowest|least|worst|highest|most|best)(?: one)?$/;
+  const extreme = query.match(simpleExtreme)?.[1];
   const geographyByYear = /\bdivisions?\b/.test(query) && /\bdistricts?\b/.test(query)
     && /\b(years?|annual|annually|yearly)\b/.test(query);
   const fresh = {
     measures: salesMeasures.filter(([, pattern]) => pattern.test(query)).map(([key]) => key),
     scopes: Object.fromEntries(questionScopes(query, dataset)),
-    grouping: geographyByYear ? "by division district and year" : grouping ? "by " + grouping : "",
-    rank: query.match(/\b(?:top|bottom|highest|lowest|most|least|best|worst)(?: \d+)?\b/)?.[0] ?? ""
+    grouping: geographyByYear ? "by division district and year" : grouping ? "by " + grouping : rank ? rankingGrouping(query) : "",
+    rank: extreme ? (/^(lowest|least|worst)$/.test(extreme) ? "bottom 1" : "top 1") : rank
   };
   const continuation = /^(?:what about|how about|and|now|instead|also|compare|same)\b/.test(query)
     || /\b(?:it|that|those|these|same|instead|this result)\b/.test(query)
-    || (!fresh.measures.length && (Object.keys(fresh.scopes).length > 0 || !!fresh.grouping))
+    || (!fresh.measures.length && (Object.keys(fresh.scopes).length > 0 || !!fresh.grouping || !!fresh.rank))
     || salesMeasures.some(([, pattern]) => query.replace(pattern, "").trim() === "");
   const totalOnly = !!previous && !fresh.grouping && /\b(?:grand |overall |combined )?totals?\b/.test(query)
     && (!fresh.measures.length || continuation) && !fresh.rank;
-  if (!fresh.measures.length && !Object.keys(fresh.scopes).length && !fresh.grouping && !totalOnly) {
+  if (!fresh.measures.length && !Object.keys(fresh.scopes).length && !fresh.grouping && !fresh.rank && !totalOnly) {
     return {query: question, context: previous};
   }
   if (!previous || (!continuation && !totalOnly)) return {query: question, context: fresh};
@@ -177,20 +196,9 @@ function salesByDivisionDistrictYear(orders, heading, metric, metricLabel, forma
 
 function salesAnswer(question, selected, dataset, format) {
   const query = normalizeQuestion(question);
-  const dimensions = [
-    ["subcategory", /\bsub categor(?:y|ies)\b/, "sub-category"],
-    ["category", /\bcategor(?:y|ies)\b/, "category"],
-    ["division", /\bdivisions?\b/, "division"],
-    ["district", /\bdistricts?\b/, "district"],
-    ["segment", /\bsegments?\b/, "customer segment"],
-    ["ship", /\bship(?:ping)? modes?\b/, "shipping mode"],
-    ["product", /\bproducts?\b/, "product"],
-    ["quarter", /\bquarters?\b/, "quarter"],
-    ["year", /\byears?\b/, "year"]
-  ];
   const measures = salesMeasures;
   const requested = measures.filter(([, pattern]) => pattern.test(query));
-  const dimension = dimensions.find(([, pattern]) => pattern.test(query));
+  const dimension = salesDimensions.find(([, pattern]) => pattern.test(query));
   const summary = /\b(summary|overview|performance)\b/.test(query);
   if (!dimension && !requested.length && !summary && !/\borders?\b/.test(query)) {
     return "Ask about sales, profit, margin, units, or orders. Try “Top 3 categories by profit” or “2023 Technology sales.”";
@@ -348,6 +356,11 @@ function mountSalesChat(answer, salesPeriod) {
     if (Array.isArray(saved?.transcript)) {
       transcript = saved.transcript.slice(-12);
       context = saved.context;
+      if (context?.rank && !context.grouping) {
+        const comparison = [...transcript].reverse().map(turn => normalizeQuestion(turn.question))
+          .find(query => query.match(rankingPattern)?.[0] === context.rank && rankingGrouping(query));
+        if (comparison) context.grouping = rankingGrouping(comparison);
+      }
     }
   } catch {}
   try { rememberedName = localStorage.getItem(nameKey) ?? ""; } catch {}
