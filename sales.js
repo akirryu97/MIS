@@ -227,6 +227,26 @@ function salesAnswer(question, selected, dataset, format) {
   return heading + lines.join("\n");
 }
 
+function nameRequest(question) {
+  const text = question.trim();
+  const introduction = text.match(/^(?:please\s+)?(?:remember that\s+)?(?:my (?:preferred |full )?name\s+is|call me|remember (?:my name|me) as)\s*[:=]?\s*(.*)$/iu)
+    ?? text.match(/^(?:I am|I['’]m)\s+([\p{Lu}][\p{L}\p{M}.'’\-]*(?:\s+[\p{Lu}][\p{L}\p{M}.'’\-]*){0,5})[.!]?$/u);
+  if (introduction) {
+    const name = introduction[1].replace(/[.!?]+$/, "").trim();
+    const validName = /^[\p{L}\p{M}][\p{L}\p{M} .'’\-]{0,79}$/u.test(name)
+      && name.split(/\s+/).length <= 8 && !/\b(?:and (?:tell|show|give)|please|what|why)\b/i.test(name);
+    return validName ? {action: "save", name} : {action: "help"};
+  }
+  const normalized = normalizeQuestion(text);
+  if (/\b(?:forget|remove|delete|erase|clear)\b.*\bmy (?:preferred |full )?name\b/.test(normalized)) {
+    return {action: "forget"};
+  }
+  if (/\bmy (?:preferred |full )?name\b|\bwhat (?:do|should) you call me\b/.test(normalized)) {
+    return {action: "read"};
+  }
+  return null;
+}
+
 function mountSalesChat(answer, salesPeriod) {
   const historyUrl = "https://mis-chat-question-submissions.linedcart512.chatgpt.site/public-questions";
   const widget = document.createElement("aside");
@@ -288,7 +308,7 @@ function mountSalesChat(answer, salesPeriod) {
       </div>
       <section id="mis-chat-view" class="mis-chat-view" role="tabpanel" aria-labelledby="mis-chat-tab">
         <div class="mis-chat-toolbar"><button type="button" data-new-chat>Clear chat</button></div>
-        <p class="mis-chat-notice">Every question you send appears in public chat history. Avoid sharing personal information.</p>
+        <p class="mis-chat-notice">Sales questions are posted publicly. To set your name privately, type “My name is …”.</p>
         <details class="mis-chat-questions">
           <summary>Suggested questions</summary>
           <div class="mis-chat-prompts"></div>
@@ -318,7 +338,9 @@ function mountSalesChat(answer, salesPeriod) {
   const periodLabel = widget.querySelector(".mis-chat-period");
   const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "medium"});
   const conversationKey = "mis-sales-conversation-v1";
-  const greeting = "Ask about your sales, then follow up with something like “What about 2023?” Questions are posted to public history.";
+  const nameKey = "mis-sales-remembered-name-v1";
+  const greeting = "Ask about sales, then follow up with something like “What about 2023?”";
+  let rememberedName = "";
   let transcript = [];
   let context = null;
   try {
@@ -328,6 +350,7 @@ function mountSalesChat(answer, salesPeriod) {
       context = saved.context;
     }
   } catch {}
+  try { rememberedName = localStorage.getItem(nameKey) ?? ""; } catch {}
   function saveConversation() {
     try { localStorage.setItem(conversationKey, JSON.stringify({transcript, context})); } catch {}
   }
@@ -453,13 +476,33 @@ function mountSalesChat(answer, salesPeriod) {
   });
   function ask(question) {
     if (!question) return;
-    const result = answer(question, context);
+    const profile = nameRequest(question);
+    const result = profile ? {reply: answerNameRequest(profile), context} : answer(question, context);
     context = result.context;
     message(question, true);
     message(result.reply);
     transcript = [...transcript, {question, reply: result.reply}].slice(-12);
     saveConversation();
-    recordQuestion(question);
+    if (!profile) recordQuestion(question);
+  }
+  function answerNameRequest(request) {
+    if (request.action === "save") {
+      rememberedName = request.name;
+      try {
+        localStorage.setItem(nameKey, rememberedName);
+        return "I’ll remember your name, " + rememberedName + ", in this browser even after you clear the chat.";
+      } catch {
+        return "I’ll call you " + rememberedName + ". Browser storage is unavailable, so I can remember it only while this page is open.";
+      }
+    }
+    if (request.action === "forget") {
+      rememberedName = "";
+      try { localStorage.removeItem(nameKey); }
+      catch { return "Your name is cleared for this page. Browser storage could not be updated."; }
+      return "I’ve removed your saved name from this browser.";
+    }
+    if (request.action === "read" && rememberedName) return "Your name is " + rememberedName + ".";
+    return "Tell me what to call you by typing “My name is …”.";
   }
   widget.querySelector("[data-new-chat]").onclick = () => {
     transcript = [];
@@ -520,7 +563,7 @@ function mountSalesChat(answer, salesPeriod) {
   document.querySelector('nav[aria-label="System views"]').append(questionsButton);
 }
 
-if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer, resolveSalesQuestion };
+if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer, resolveSalesQuestion, nameRequest };
 if (typeof document !== "undefined") start();
 
 function start() {
