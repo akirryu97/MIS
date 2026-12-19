@@ -364,7 +364,7 @@ function mountSalesChat(answer, salesPeriod) {
       </div>
       <section id="mis-chat-view" class="mis-chat-view" role="tabpanel" aria-labelledby="mis-chat-tab">
         <div class="mis-chat-toolbar"><button type="button" data-new-chat>Clear chat</button></div>
-        <p class="mis-chat-notice">Sales questions are posted publicly. To set your name privately, type “My name is …”.</p>
+        <p class="mis-chat-notice">Sales questions are public and may be sent to DeepSeek for interpretation. To save your name privately, type “My name is …”.</p>
         <details class="mis-chat-questions">
           <summary>Suggested questions</summary>
           <div class="mis-chat-prompts"></div>
@@ -399,6 +399,7 @@ function mountSalesChat(answer, salesPeriod) {
   let rememberedName = "";
   let transcript = [];
   let context = null;
+  let pendingAnswer;
   try {
     const saved = JSON.parse(localStorage.getItem(conversationKey));
     if (Array.isArray(saved?.transcript)) {
@@ -535,12 +536,42 @@ function mountSalesChat(answer, salesPeriod) {
   widget.addEventListener("keydown", event => {
     if (event.key === "Escape" && !panel.hidden) setOpen(false);
   });
-  function ask(question) {
-    if (!question) return;
+  async function ask(question) {
+    if (!question || pendingAnswer) return;
     const profile = nameRequest(question);
-    const result = profile ? {reply: answerNameRequest(profile), context} : answer(question, context);
-    context = result.context;
     message(question, true);
+    const request = new AbortController();
+    pendingAnswer = request;
+    let result = profile ? {reply: answerNameRequest(profile), context} : answer(question, context);
+    if (!profile && result.useDeepSeek) {
+      const thinking = document.createElement("p");
+      thinking.className = "mis-chat-message";
+      thinking.textContent = "Working out how to interpret your question…";
+      log.append(thinking);
+      log.scrollTop = log.scrollHeight;
+      try {
+        const scope = context ? [
+          ...context.measures, context.grouping, context.rank, ...Object.values(context.scopes).flat()
+        ].filter(Boolean).join(" ").slice(0, 400) : "";
+        const response = await fetch(new URL("/interpret-sales", historyUrl), {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(9500)]),
+          body: JSON.stringify({question, context: scope})
+        });
+        if (response.ok) {
+          const {query} = await response.json();
+          if (typeof query === "string" && query.trim()) result = answer(query, context);
+        }
+      } catch {
+        // The local answer remains available if the model cannot respond.
+      } finally {
+        thinking.remove();
+      }
+    }
+    if (request.signal.aborted) return;
+    pendingAnswer = null;
+    context = result.context;
     message(result.reply);
     transcript = [...transcript, {question, reply: result.reply}].slice(-12);
     saveConversation();
@@ -566,6 +597,8 @@ function mountSalesChat(answer, salesPeriod) {
     return "Tell me what to call you by typing “My name is …”.";
   }
   widget.querySelector("[data-new-chat]").onclick = () => {
+    pendingAnswer?.abort();
+    pendingAnswer = null;
     transcript = [];
     context = null;
     log.replaceChildren();
@@ -578,6 +611,7 @@ function mountSalesChat(answer, salesPeriod) {
   };
   widget.querySelector("form").onsubmit = event => {
     event.preventDefault();
+    if (pendingAnswer) return;
     ask(input.value.trim());
     input.value = "";
   };
@@ -784,7 +818,12 @@ function start() {
       return {reply: explainSalesComparison(question, previous, filtered(), orders, display), context: previous};
     }
     const resolved = resolveSalesQuestion(question, previous, orders);
-    return {reply: salesAnswer(resolved.query, filtered(), orders, display), context: resolved.context};
+    const reply = salesAnswer(resolved.query, filtered(), orders, display);
+    return {
+      reply,
+      context: resolved.context,
+      useDeepSeek: typeof reply === "string" && reply.startsWith("Ask about sales, profit, margin, units, or orders.")
+    };
   }, () => {
     const years = filters.get("year").options;
     if (years.length < 2) return "";
