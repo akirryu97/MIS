@@ -76,7 +76,126 @@ function csvText(rows) {
     return '"' + safe.replaceAll('"', '""') + '"';
   }).join(",")).join("\r\n");
 }
-if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score };
+function salesAnswer(question, selected, dataset, format) {
+  const query = question.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const dimensions = [
+    ["subcategory", /\bsub categor(?:y|ies)\b/, "sub-category"],
+    ["category", /\bcategor(?:y|ies)\b/, "category"],
+    ["division", /\bdivisions?\b/, "division"],
+    ["district", /\bdistricts?\b/, "district"],
+    ["segment", /\bsegments?\b/, "customer segment"],
+    ["ship", /\bship(?:ping)? modes?\b/, "shipping mode"],
+    ["product", /\bproducts?\b/, "product"],
+    ["quarter", /\bquarters?\b/, "quarter"],
+    ["year", /\byears?\b/, "year"]
+  ];
+  const measures = [
+    ["margin", /\bmargin\b/, "Profit margin"],
+    ["profit", /\bprofits?\b|\bloss(?:es)?\b/, "Profit"],
+    ["units", /\bunits?\b|\bquantit(?:y|ies)\b/, "Units ordered"],
+    ["sales", /\bsales\b|\brevenue\b/, "Sales"]
+  ];
+  const requested = measures.filter(([, pattern]) => pattern.test(query));
+  const dimension = dimensions.find(([, pattern]) => pattern.test(query));
+  const summary = /\b(summary|overview|performance)\b/.test(query);
+  if (!dimension && !requested.length && !summary && !/\borders?\b/.test(query)) {
+    return "Ask about sales, profit, margin, units, or orders. Try “Top 3 categories by profit” or “2023 Technology sales.”";
+  }
+  const matchesValue = value => {
+    const phrase = value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    return phrase && (" " + query + " ").includes(" " + phrase + " ");
+  };
+  // Match requested values against the full current dataset so an excluded
+  // category or year can return an empty result under the dashboard filters.
+  const namedFields = ["year", "quarter", "category", "subcategory", "division", "district", "segment", "ship"];
+  const constraints = namedFields.map(field => [
+    field, [...new Set(dataset.map(row => row[field]))].filter(matchesValue)
+  ]).filter(([, values]) => values.length);
+  const scoped = selected.filter(row => constraints.every(([field, values]) => values.includes(row[field])));
+  if (!scoped.length) return "No matching order lines under the current dashboard filters.";
+  const scope = constraints.flatMap(([, values]) => values).join(", ");
+  const heading = format(scoped.length) + " matching order lines" + (scope ? " · " + scope : "") + "\n";
+  const ranking = /\b(top|most|highest|leading|best|lowest|least|bottom|worst|breakdown)\b/.test(query);
+  if (dimension && (ranking || /\bby\b/.test(query))) {
+    const [field, , label] = dimension;
+    const [metric, , metricLabel] = requested[0] ?? measures[3];
+    const ascending = /\b(lowest|least|bottom|worst)\b/.test(query);
+    const entries = grouped(scoped, field).map(([name, total]) => [name, score(total, metric)])
+      .filter(([, value]) => value !== null)
+      .sort((a, b) => (ascending ? a[1] - b[1] : b[1] - a[1]) || a[0].localeCompare(b[0]));
+    const limit = Math.min(10, Math.max(1, Number(query.match(/\b(?:top|bottom) (\d+)\b/)?.[1] ?? 5)));
+    return heading + metricLabel + " by " + label + "\n" + (entries.slice(0, limit)
+      .map(([name, value]) => name + " · " + format(value, metric)).join("\n") || "No values available.");
+  }
+  const total = scoped.reduce(add, empty());
+  const metrics = summary ? measures : requested;
+  const lines = metrics.map(([metric, , label]) => label + " · " + format(score(total, metric), metric));
+  if (summary || !lines.length) lines.push("Distinct order IDs · " + format(new Set(scoped.map(row => row.id)).size));
+  return heading + lines.join("\n");
+}
+
+function mountSalesChat(answer) {
+  const widget = document.createElement("aside");
+  widget.className = "mis-chat";
+  widget.setAttribute("aria-label", "Sales assistant");
+  widget.innerHTML = `
+    <style>
+      .mis-chat{position:fixed;right:16px;bottom:16px;z-index:20;max-width:calc(100vw - 32px);padding-bottom:env(safe-area-inset-bottom)}
+      .mis-chat-launch{display:block;margin-left:auto;background:#126353;color:white;border-color:#126353;box-shadow:0 4px 18px #13233b35}
+      .mis-chat-panel{width:min(370px,calc(100vw - 32px));margin-bottom:10px;background:white;border:1px solid #b7c4d3;border-radius:14px;box-shadow:0 10px 32px #13233b35;overflow:hidden}
+      .mis-chat-head,.mis-chat-form{display:flex;align-items:center;gap:8px;padding:10px 12px}
+      .mis-chat-head{justify-content:space-between;background:#13233b;color:white}
+      .mis-chat-log{max-height:min(310px,40vh);overflow:auto;padding:12px;display:grid;gap:8px}
+      .mis-chat-message{background:#edf3f8;border-radius:8px;padding:8px 10px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#172039}
+      .mis-chat-message[data-user]{background:#ddf0eb;margin-left:14%;font-weight:600}
+      .mis-chat-form{border-top:1px solid #d9e2ec}
+      .mis-chat-form input{flex:1;min-width:0}
+      body{padding-bottom:52px}
+    </style>
+    <section class="mis-chat-panel" id="mis-chat-panel" hidden aria-labelledby="mis-chat-title">
+      <div class="mis-chat-head"><strong id="mis-chat-title">Sales assistant</strong><button type="button" data-close aria-label="Close sales assistant">Close</button></div>
+      <div class="mis-chat-log" role="log" aria-label="Conversation"></div>
+      <form class="mis-chat-form"><input aria-label="Ask about sales" placeholder="Ask about sales…" maxlength="250" required><button class="primary" type="submit">Send</button></form>
+    </section>
+    <button type="button" class="mis-chat-launch" aria-controls="mis-chat-panel" aria-expanded="false">Chat with sales assistant</button>`;
+  const panel = widget.querySelector(".mis-chat-panel");
+  const launcher = widget.querySelector(".mis-chat-launch");
+  const input = widget.querySelector("input");
+  const log = widget.querySelector("[role=log]");
+  function message(text, fromUser = false) {
+    const item = document.createElement("p");
+    item.className = "mis-chat-message";
+    if (fromUser) item.dataset.user = "";
+    item.textContent = text;
+    log.append(item);
+    log.scrollTop = log.scrollHeight;
+  }
+  function setOpen(open) {
+    panel.hidden = !open;
+    launcher.setAttribute("aria-expanded", String(open));
+    if (open) {
+      input.focus();
+      log.scrollTop = log.scrollHeight;
+    } else launcher.focus();
+  }
+  launcher.onclick = () => setOpen(panel.hidden);
+  widget.querySelector("[data-close]").onclick = () => setOpen(false);
+  widget.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !panel.hidden) setOpen(false);
+  });
+  widget.querySelector("form").onsubmit = event => {
+    event.preventDefault();
+    const question = input.value.trim();
+    if (!question) return;
+    message(question, true);
+    input.value = "";
+    message(answer(question));
+  };
+  message("I use the active dataset and dashboard filters. Try “Sales summary” or “Top 3 categories by profit.”");
+  document.body.append(widget);
+}
+
+if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer };
 if (typeof document !== "undefined") start();
 
 function start() {
@@ -231,4 +350,5 @@ function start() {
     render();
   }
   resetView();
+  mountSalesChat(question => salesAnswer(question, filtered(), orders, display));
 }
