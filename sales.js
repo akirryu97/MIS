@@ -106,6 +106,54 @@ function grouped(rows, field) {
   }
   return [...groups];
 }
+
+function explainSalesComparison(question, context, selected, dataset, format) {
+  const prompt = normalizeQuestion(question);
+  const dimension = salesDimensions.find(([, pattern]) => pattern.test(context?.grouping ?? ""));
+  if (!dimension) return "Which result should I explain? Try asking for a comparison first, such as sales by product category in Kuching.";
+  const [field, , dimensionLabel] = dimension;
+  const metric = context.measures[0] ?? "sales";
+  const metricLabel = salesMeasures.find(([key]) => key === metric)[2].toLowerCase();
+  const constraints = Object.entries(context.scopes);
+  const rows = selected.filter(row => constraints.every(([key, values]) => values.includes(row[key])));
+  const entries = grouped(rows, field).map(([name, total]) => ({name, total, value: score(total, metric)}))
+    .filter(entry => entry.value !== null);
+  if (entries.length < 2) return "The current filters leave fewer than two " + dimensionLabel + " values to compare.";
+
+  const named = questionScopes(prompt, dataset).get(field);
+  const low = /\b(low|lower|lowest|least|bottom|worst)\b/.test(prompt + " " + context.rank);
+  const ranked = entries.sort((a, b) => (low ? a.value - b.value : b.value - a.value) || a.name.localeCompare(b.name));
+  const target = named?.length ? ranked.find(entry => named.includes(entry.name)) : ranked[0];
+  if (!target) return "That " + dimensionLabel + " is outside the previous comparison or the current dashboard filters.";
+  const peer = ranked.filter(entry => entry !== target)
+    .sort((a, b) => Math.abs(a.value - target.value) - Math.abs(b.value - target.value))[0];
+  const scope = Object.values(context.scopes).flat().join(", ");
+  const area = scope ? " in " + scope : " under the current filters";
+  const difference = Math.abs(target.value - peer.value);
+  const relation = target.value === peer.value ? "tied with" :
+    (metric === "margin" ? format(difference * 100) + " percentage points" : format(difference, metric)) +
+    (target.value < peer.value ? " below" : " above");
+  const summary = target.name + " had " + format(target.value, metric) + " in " + metricLabel + area +
+    ", " + relation + " " + peer.name + " (" + format(peer.value, metric) + ").";
+  const left = target.total, right = peer.total;
+  let detail;
+  if (metric === "sales" && left.units > 0 && right.units > 0) {
+    detail = target.name + " sold " + format(left.units) + " units at an average of " + format(left.sales / left.units) +
+      " in recorded sales per unit. " + peer.name + " sold " + format(right.units) + " units at " +
+      format(right.sales / right.units) + " per unit.";
+    if (target.value < peer.value && left.units >= right.units) {
+      detail += " Lower sales per unit outweighed " + (left.units > right.units ? "the higher unit volume." : "the equal unit volume.");
+    }
+  } else if (metric === "profit" || metric === "margin") {
+    detail = target.name + " recorded " + format(left.sales) + " in sales and " + format(left.profit) +
+      " in profit. " + peer.name + " recorded " + format(right.sales) + " in sales and " + format(right.profit) + " in profit.";
+  } else {
+    detail = target.name + " had " + format(left.lines) + " order lines, compared with " +
+      format(right.lines) + " for " + peer.name + ".";
+  }
+  return summary + "\n\n" + detail + "\n\nThe order records show the difference, but they don’t establish its business cause.";
+}
+
 function parseCsv(text) {
   text = text.replace(/^\uFEFF/, "");
   const records = [];
@@ -576,7 +624,7 @@ function mountSalesChat(answer, salesPeriod) {
   document.querySelector('nav[aria-label="System views"]').append(questionsButton);
 }
 
-if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer, resolveSalesQuestion, nameRequest };
+if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer, resolveSalesQuestion, nameRequest, explainSalesComparison };
 if (typeof document !== "undefined") start();
 
 function start() {
@@ -732,6 +780,9 @@ function start() {
   }
   resetView();
   mountSalesChat((question, previous) => {
+    if (/^(?:and )?why\b|^(?:explain|what explains)\b/i.test(question.trim())) {
+      return {reply: explainSalesComparison(question, previous, filtered(), orders, display), context: previous};
+    }
     const resolved = resolveSalesQuestion(question, previous, orders);
     return {reply: salesAnswer(resolved.query, filtered(), orders, display), context: resolved.context};
   }, () => {
