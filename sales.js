@@ -364,7 +364,7 @@ function mountSalesChat(answer, salesPeriod) {
       </div>
       <section id="mis-chat-view" class="mis-chat-view" role="tabpanel" aria-labelledby="mis-chat-tab">
         <div class="mis-chat-toolbar"><button type="button" data-new-chat>Clear chat</button></div>
-        <p class="mis-chat-notice">Sales questions are public and may be sent to DeepSeek for interpretation. To save your name privately, type “My name is …”.</p>
+        <p class="mis-chat-notice">Sales questions are public. DeepSeek helps explain results from the original dataset. Imported data stays in this browser.</p>
         <details class="mis-chat-questions">
           <summary>Suggested questions</summary>
           <div class="mis-chat-prompts"></div>
@@ -436,7 +436,7 @@ function mountSalesChat(answer, salesPeriod) {
     else log.scrollTop += item.getBoundingClientRect().top - log.getBoundingClientRect().top;
   }
   function appendSalesTable(item, report) {
-    item.textContent = report.heading;
+    item.textContent = report.explanation ? report.explanation + "\n\n" + report.heading : report.heading;
     const scroll = document.createElement("div");
     scroll.className = "mis-chat-table";
     scroll.tabIndex = 0;
@@ -546,22 +546,27 @@ function mountSalesChat(answer, salesPeriod) {
     if (!profile && result.useDeepSeek) {
       const thinking = document.createElement("p");
       thinking.className = "mis-chat-message";
-      thinking.textContent = "Working out how to interpret your question…";
+      thinking.textContent = "DeepSeek is reviewing your question…";
       log.append(thinking);
       log.scrollTop = log.scrollHeight;
       try {
-        const scope = context ? [
-          ...context.measures, context.grouping, context.rank, ...Object.values(context.scopes).flat()
-        ].filter(Boolean).join(" ").slice(0, 400) : "";
+        const evidence = result.hasEvidence ? salesEvidence(result.reply) : "";
         const response = await fetch(new URL("/interpret-sales", historyUrl), {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(9500)]),
-          body: JSON.stringify({question, context: scope})
+          body: JSON.stringify({question, context: result.deepSeekContext, evidence})
         });
         if (response.ok) {
-          const {query} = await response.json();
-          if (typeof query === "string" && query.trim()) result = answer(query, context);
+          const {query, explanation} = await response.json();
+          if (evidence && typeof explanation === "string" && explanation.trim()) {
+            const analysis = "DeepSeek analysis\n" + explanation.trim();
+            result.reply = typeof result.reply === "string"
+              ? analysis + "\n\nDashboard figures\n" + result.reply
+              : {...result.reply, explanation: analysis};
+          } else if (!evidence && typeof query === "string" && query.trim()) {
+            result = answer(query, context);
+          }
         }
       } catch {
         // The local answer remains available if the model cannot respond.
@@ -656,6 +661,19 @@ function mountSalesChat(answer, salesPeriod) {
   }
   document.body.append(widget);
   document.querySelector('nav[aria-label="System views"]').append(questionsButton);
+}
+
+function salesEvidence(reply) {
+  if (typeof reply === "string") return reply.slice(0, 1200);
+  const lines = [reply.heading, reply.caption, ["Division or district", ...reply.years, "Total"].join(" | ")];
+  const total = reply.rows.at(-1);
+  if (total) lines.push([total.label, ...total.values].join(" | "));
+  for (const row of reply.rows.slice(0, -1)) {
+    const line = [row.label, ...row.values].join(" | ");
+    if ([...lines, line].join("\n").length > 1200) break;
+    lines.push(line);
+  }
+  return lines.join("\n").slice(0, 1200);
 }
 
 if (typeof module !== "undefined") module.exports = { parseCsv, csvText, grouped, add, empty, score, salesAnswer, resolveSalesQuestion, nameRequest, explainSalesComparison };
@@ -814,15 +832,24 @@ function start() {
   }
   resetView();
   mountSalesChat((question, previous) => {
-    if (/^(?:and )?why\b|^(?:explain|what explains)\b/i.test(question.trim())) {
-      return {reply: explainSalesComparison(question, previous, filtered(), orders, display), context: previous};
-    }
-    const resolved = resolveSalesQuestion(question, previous, orders);
-    const reply = salesAnswer(resolved.query, filtered(), orders, display);
+    const explain = /^(?:and )?why\b|^(?:explain|what explains)\b/i.test(question.trim());
+    const resolved = explain ? {context: previous} : resolveSalesQuestion(question, previous, orders);
+    const rows = filtered();
+    const reply = explain ? explainSalesComparison(question, previous, rows, orders, display)
+      : salesAnswer(resolved.query, rows, orders, display);
+    const hasEvidence = typeof reply !== "string" || /^(?:[\d,]+ matching order lines|.+ had .+ in )/.test(reply);
+    const scopes = previous ? Object.entries(previous.scopes).flatMap(([key, values]) => {
+      const available = new Set(original.map(order => order[key]));
+      return values.filter(value => available.has(value));
+    }) : [];
     return {
       reply,
       context: resolved.context,
-      useDeepSeek: typeof reply === "string" && reply.startsWith("Ask about sales, profit, margin, units, or orders.")
+      hasEvidence,
+      useDeepSeek: orders === original,
+      deepSeekContext: previous
+        ? [...previous.measures, previous.grouping, previous.rank, ...scopes].filter(Boolean).join(" ").slice(0, 400)
+        : ""
     };
   }, () => {
     const years = filters.get("year").options;
