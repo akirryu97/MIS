@@ -321,8 +321,9 @@ function mountSalesChat(answer, salesPeriod) {
       .mis-chat-head button{min-width:42px;min-height:42px;padding:0;background:transparent;color:white;border-color:#63788d;font-size:1.45rem}
       .mis-chat-tabs{display:flex;flex:none;gap:7px;padding:10px 12px;border-bottom:1px solid #d9e2ec}
       .mis-chat-tabs [aria-selected=true]{background:#126353;color:white;border-color:#126353}
-      .mis-chat-toolbar{display:flex;justify-content:flex-end;padding:6px 12px 0}
+      .mis-chat-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 12px 0}
       .mis-chat-toolbar button{font-size:.83rem;padding:4px 8px}
+      .mis-chat-toolbar a{font-size:.83rem;font-weight:600;color:#126353}
       .mis-chat-view{min-height:0;overflow:auto}
       .mis-chat-history{background:#f0f4f8;padding:12px}
       .mis-chat-history-top{display:flex;justify-content:flex-end;margin-bottom:10px}
@@ -363,8 +364,8 @@ function mountSalesChat(answer, salesPeriod) {
         <button type="button" role="tab" id="mis-history-tab" aria-controls="mis-history-view" aria-selected="false" tabindex="-1">Chat History</button>
       </div>
       <section id="mis-chat-view" class="mis-chat-view" role="tabpanel" aria-labelledby="mis-chat-tab">
-        <div class="mis-chat-toolbar"><button type="button" data-new-chat>Clear chat</button></div>
-        <p class="mis-chat-notice">Sales questions are public. DeepSeek helps explain results from the original dataset. Imported data stays in this browser.</p>
+        <div class="mis-chat-toolbar"><a data-api-settings target="_blank" rel="noopener">API settings</a><button type="button" data-new-chat>Clear chat</button></div>
+        <p class="mis-chat-notice">Sales questions are public. The configured AI provider may explain results from the original dataset. Imported data stays in this browser.</p>
         <details class="mis-chat-questions">
           <summary>Suggested questions</summary>
           <div class="mis-chat-prompts"></div>
@@ -392,6 +393,7 @@ function mountSalesChat(answer, salesPeriod) {
   const chatTab = widget.querySelector("#mis-chat-tab");
   const historyTab = widget.querySelector("#mis-history-tab");
   const periodLabel = widget.querySelector(".mis-chat-period");
+  widget.querySelector("[data-api-settings]").href = new URL("/api-settings", historyUrl).href;
   const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "medium"});
   const conversationKey = "mis-sales-conversation-v1";
   const nameKey = "mis-sales-remembered-name-v1";
@@ -546,7 +548,7 @@ function mountSalesChat(answer, salesPeriod) {
     if (!profile && result.useDeepSeek) {
       const thinking = document.createElement("p");
       thinking.className = "mis-chat-message";
-      thinking.textContent = "DeepSeek is reviewing your question…";
+      thinking.textContent = "The AI provider is reviewing your question…";
       log.append(thinking);
       log.scrollTop = log.scrollHeight;
       try {
@@ -558,9 +560,9 @@ function mountSalesChat(answer, salesPeriod) {
           body: JSON.stringify({question, context: result.deepSeekContext, evidence})
         });
         if (response.ok) {
-          const {query, explanation} = await response.json();
+          const {query, explanation, provider} = await response.json();
           if (evidence && typeof explanation === "string" && explanation.trim()) {
-            const analysis = "DeepSeek analysis\n" + explanation.trim();
+            const analysis = (typeof provider === "string" ? provider : "AI") + " analysis\n" + explanation.trim();
             result.reply = typeof result.reply === "string"
               ? analysis + "\n\nDashboard figures\n" + result.reply
               : {...result.reply, explanation: analysis};
